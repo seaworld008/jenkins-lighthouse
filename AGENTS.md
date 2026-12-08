@@ -4,7 +4,7 @@
 
 ## 使命
 
-给仍在使用老 Jenkins（2.2xx～2.4xx）和老 nginx 的团队两条可靠的路：**Jenkins 升级到当前 LTS，业务构建不断；nginx 高危漏洞批量修完，入口和镜像链路不破**。所有改动都服务于这三点：
+给仍在使用老 Jenkins（2.2xx～2.4xx）、老 nginx 和老 GitLab CE 的团队三条可靠的路：**Jenkins 升级到当前 LTS，业务构建不断；nginx 高危漏洞批量修完，入口和镜像链路不破；Docker 化 GitLab CE 按官方停靠路径无损升至最新稳定版（含 PG 14→18、Compose 集中化与外层 TLS 加固）**。所有改动都服务于这三点：
 
 1. **安全**：可回滚，不丢数据，不误杀在跑的构建
 2. **可验证**：变更前后用基线对比和真实构建/拉取验证，而不是凭感觉
@@ -20,6 +20,9 @@
 | `skills/nginx-vuln-upgrade/SKILL.md` | nginx 漏洞升级技能主流程 | 同上 |
 | `skills/nginx-vuln-upgrade/references/` | playbook、坑（各部署形态）、验证矩阵、回滚、镜像链路 | 每个新坑、新形态 |
 | `skills/nginx-vuln-upgrade/scripts/` | fleet 批量执行、TLS 扫描、试运行门禁模板 | 同上 |
+| `skills/gitlab-ce-upgrade/SKILL.md` | GitLab CE 升级技能主流程 | 流程/原则变化（保持 < 500 行，细节放 references） |
+| `skills/gitlab-ce-upgrade/references/` | 路径规划、playbook、坑、验收、回滚 | 每个新报错、新版本节点 |
+| `skills/gitlab-ce-upgrade/scripts/` | 只读勘察、停靠路径规划、skopeo 预拉、单跳门禁、验收 | 修 bug、自动化新处理 |
 | `case-studies/` | 每次真实执行的脱敏报告 | **每次真实执行后必写** |
 | `tools/check_repo.py` | 仓库自检（结构、版本一致、敏感信息） | 新规则 |
 | `tests/` | Python 工具与扫描器的单元测试（unittest，标准库） | 改脚本时 |
@@ -81,6 +84,7 @@ claude plugin validate .                    # 插件/marketplace 清单
 |---|---|
 | 升级一台老 Jenkins | 加载 `jenkins-lts-upgrade` 技能，按 SKILL.md 执行，结束后写案例报告 |
 | nginx 爆了高危 CVE | 加载 `nginx-vuln-upgrade` 技能；先勘察分级，再灰度单台，后批量 |
-| 遇到没见过的报错 | 先搜两个技能的 `pitfalls.md`，再搜 `case-studies/` |
+| 升级一台老 Docker GitLab CE | 加载 `gitlab-ce-upgrade` 技能；勘察与规划停靠链 → 三层备份 → 起点清零 BBM → 逐跳门禁 → 全量验证后清理旧镜像 |
+| 遇到没见过的报错 | 先搜三个技能的 `pitfalls.md`，再搜 `case-studies/` |
 | 业务镜像里内嵌了老 nginx | `nginx-vuln-upgrade` 的 `references/image-chain.md` |
 | 改进触发描述 | 对应技能 `SKILL.md` frontmatter 的 `description` |

@@ -1,0 +1,41 @@
+# docker-compose.yml.tmpl - 优化集中化配置的 GitLab CE 模板
+# 替换 <REGISTRY_REPO>（如 registry.example.com/ops/gitlab/gitlab-ce）、<TAG>（如 19.6.2-ce.0）、
+# <GITLAB_HOST>（如 gitlab.example.com）、<PROXY_IP_OR_CIDR>（外层反代节点 IP，如 10.0.0.10 与 10.0.0.0/24）。
+# 保持既有 container_name、端口与卷挂载路径不变，确保既有定时备份脚本无需改名即可兼容。
+services:
+  web:
+    image: '<REGISTRY_REPO>:<TAG>'
+    container_name: gitlab_web_1
+    restart: always
+    stop_grace_period: 5m          # 避免 Docker 默认 10s SIGKILL 导致内置 PostgreSQL 残留锁文件
+    hostname: '<GITLAB_HOST>'
+    shm_size: '256m'               # 官方推荐 >=256m，防止内置 Prometheus 共享内存不足
+    environment:
+      TZ: 'Asia/Shanghai'
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://<GITLAB_HOST>'
+        gitlab_rails['time_zone'] = 'Asia/Shanghai'
+        gitlab_rails['gitlab_shell_ssh_port'] = 2222
+        nginx['listen_port'] = 80
+        nginx['listen_https'] = false
+        # 透传宿主机外层 Nginx 反代真实客户端 IP，避免新版默认限流误伤代理 IP
+        nginx['real_ip_trusted_addresses'] = ['<PROXY_HOST_IP>', '<DOCKER_BRIDGE_CIDR>', '127.0.0.1']
+        nginx['real_ip_header'] = 'X-Forwarded-For'
+        nginx['real_ip_recursive'] = 'on'
+        # 显式关闭未使用组件，降低内存占用与攻击面
+        registry['enable'] = false
+        gitlab_pages['enable'] = false
+        mattermost['enable'] = false
+    ports:
+      - '3000:80'
+      - '8443:443'
+      - '2222:22'
+    volumes:
+      - /data/docker/gitlab/config:/etc/gitlab
+      - /data/docker/gitlab/data:/var/opt/gitlab
+      - /data/docker/gitlab/logs:/var/log/gitlab
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '100m'
+        max-file: '5'

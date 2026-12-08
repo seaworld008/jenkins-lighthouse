@@ -4,21 +4,22 @@
 
 # Jenkins Lighthouse 🗼
 
-**AI 时代，给还在跑老 Jenkins 和老 nginx 的你一座灯塔。**
-把老 Jenkins **安全升级到 2.580.x LTS**（业务构建不停、可回滚、逐任务验收）；把 nginx 高危漏洞**批量修完**（容器、rpm、源码、OpenResty、私仓入口，一路门禁到底）。
+**AI 时代，给还在跑老 Jenkins、老 nginx 和老 GitLab CE 的你一座灯塔。**
+把老 Jenkins **安全升级到 2.580.x LTS**（业务构建不停、可回滚、逐任务验收）；把 nginx 高危漏洞**批量修完**（容器、rpm、源码、OpenResty、私仓入口，一路门禁到底）；把 Docker 化老 GitLab CE **无损跨大版本升至 19.6.x**（PG 14→16→17→18、历史 BBM 排雷、Compose 集中化与外层 TLS 加固）。
 
 [![CI](https://github.com/seaworld008/jenkins-lighthouse/actions/workflows/ci.yml/badge.svg)](https://github.com/seaworld008/jenkins-lighthouse/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/seaworld008/jenkins-lighthouse?color=0F4266)](https://github.com/seaworld008/jenkins-lighthouse/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Jenkins 2.2xx → 2.580 LTS](https://img.shields.io/badge/Jenkins-2.2xx%20%E2%86%92%202.580%20LTS-D24938?logo=jenkins&logoColor=white)](skills/jenkins-lts-upgrade/SKILL.md)
 [![nginx → 1.30.7 / 1.31.9](https://img.shields.io/badge/nginx-%E2%86%92%201.30.7%20%2F%201.31.9-009639?logo=nginx&logoColor=white)](skills/nginx-vuln-upgrade/SKILL.md)
+[![GitLab CE → 19.6.x](https://img.shields.io/badge/GitLab%20CE-14.x--18.x%20%E2%86%92%2019.6.x-FC6D26?logo=gitlab&logoColor=white)](skills/gitlab-ce-upgrade/SKILL.md)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-skill%20%2B%20plugin-D97757?logo=anthropic&logoColor=white)](https://docs.claude.com/en/docs/claude-code)
 [![Agent-first](https://img.shields.io/badge/maintained%20by-AI%20agents%20%2B%20humans-7B61FF)](AGENTS.md)
 <br>
 [![Alibaba Cloud](https://img.shields.io/badge/Alibaba%20Cloud-verified-FF6A00?logo=alibabacloud&logoColor=white)](case-studies/)
 [![Huawei Cloud](https://img.shields.io/badge/Huawei%20Cloud-verified-C7000B?logo=huawei&logoColor=white)](case-studies/)
 
-[English](README.en.md) · [快速开始](#-快速开始) · [两大技能](#-能做什么) · [避坑手册](skills/nginx-vuln-upgrade/references/pitfalls.md) · [实战报告](case-studies/) · [给 AI Agent](AGENTS.md)
+[English](README.en.md) · [快速开始](#-快速开始) · [三大技能](#-能做什么) · [GitLab 坑点](skills/gitlab-ce-upgrade/references/pitfalls.md) · [nginx 避坑](skills/nginx-vuln-upgrade/references/pitfalls.md) · [实战报告](case-studies/) · [给 AI Agent](AGENTS.md)
 
 </div>
 
@@ -42,6 +43,9 @@ nginx 漏洞公告一出，十几台主机、五种部署形态（compose 容器
 | 升级门禁误报：两个 nginx 版本的 308/404 默认页正文差 1 字节 | 门禁只对 2xx 比正文，3xx 只比状态码+跳转地址 |
 | Harbor 跨大版本迁移后 PG 索引因 glibc collation 失效，core 空指针崩溃 | 每跳先起 db 再 `reindexdb -a` 并校验 |
 | Docker 化 Jenkins 控制器升级窗口误杀在跑构建 | 静默模式 → 队列排空 → mtime 校验无活跃构建 → 快速重启 |
+| GitLab Docker `healthy` 已亮但内置 PG 仍在升级，抢跑校验报错 | Boot-Complete 双稳态门禁：无 `pg-upgrade`/`cinc-client`/`reconfigure` 进程且 `down:` 为 0 |
+| GitLab 跨年历史 `sent_notifications` / 分片键毫秒截断导致 `19.6` 校验崩溃 | 重挂 `detached_partitions`、按 `web_hooks` 补齐缺失分片键再 `--force-recreate` |
+| 同机外层 Nginx 全站仍有多个配置保留 `TLSv1/1.1`，WebSocket `map` 命名冲突 | 独立 `$gitlab_connection_upgrade` 映射 + 全站基线核对收敛 `TLSv1.2 TLSv1.3` |
 
 ## ✨ 能做什么
 
@@ -61,6 +65,14 @@ nginx 漏洞公告一出，十几台主机、五种部署形态（compose 容器
 - 🔐 **TLS 1.2/1.3 收紧**：与版本切换分开做、各自有门禁，验证矩阵含逐版本握手
 - 🚀 **镜像链路一条龙**：前端镜像换底重建 → 逐路径对比 → 推私仓/云仓 → kubectl 逐个滚动（rollout + ingress 前后对比）→ Jenkins 任务 FROM 批量替换（备份 + sed + 重启加载）
 - 🤖 **为 AI agent 设计**：Claude Code 技能 + 插件。Agent 按流程推进，遇到需要人拍板的事会停下来问你
+
+### 技能三：[gitlab-ce-upgrade](skills/gitlab-ce-upgrade/SKILL.md) — GitLab CE 跨大版本升级与全栈加固
+
+- 🔍 **只读勘察与停靠计算**：检查 PostgreSQL 版本与 collation、卡死 BBM、`detached_partitions`、分片键违例与同机外层 Nginx TLS 现状；`scripts/plan_upgrade_path.py` 一键规划官方停靠链
+- 🚀 **并行预拉 + 三层备份**：经代理用 `skopeo copy` 流式预推 9 跳镜像进内网私仓（不碰跳板机 Docker daemon）；`backup-etc` + `gitlab-backup create` + 停服跨盘冷备保底
+- 🛡️ **历史 BBM 清理与每跳门禁**：起点修复孤儿外键与缺失明细、`BatchedMigrationRunner#finalize`（180s 超时防卡死）、`pg-upgrade` `14→16→17→18` + `ANALYZE VERBOSE`
+- 🔧 **Compose 收口 + 外层全站加固**：去 `version:` 与 `privileged: true`，补齐 `stop_grace_period: 5m`、`shm_size: '256m'` 与 `real_ip_*`；顺带收敛同机全部活跃 Nginx 虚拟主机至 `TLSv1.2 TLSv1.3`
+- ✅ **全量对账与镜像清理**：`doctor:secrets`、`gitaly:check`、分区表 `p_ci_builds` 对账、SSH 主机密钥比对、验证全过后再清理本机与私仓历史 Tag
 
 ## 🚀 快速开始
 
@@ -85,19 +97,22 @@ cp -r jenkins-lighthouse/skills/* ~/.claude/skills/
 # 批量在目标机执行门禁切换模板（inventory.json 用文档 IP 段示例，自备真实清单，勿提交）
 python skills/nginx-vuln-upgrade/scripts/fleet_exec.py skills/nginx-vuln-upgrade/scripts/trial_swap.sh trial web-01
 python skills/nginx-vuln-upgrade/scripts/tls_scan.py 192.0.2.10 443   # TLS 逐版本握手扫描
-bash skills/jenkins-lts-upgrade/scripts/survey-jenkins.sh    # 在目标机只读勘察
+bash skills/jenkins-lts-upgrade/scripts/survey-jenkins.sh    # Jenkins 只读勘察
+bash skills/gitlab-ce-upgrade/scripts/survey-gitlab.sh       # GitLab 只读勘察
+python skills/gitlab-ce-upgrade/scripts/plan_upgrade_path.py --from 17.6.2-ce.0 --to 19.6.2-ce.0
 ```
 
-之后按各技能的 [SKILL.md](skills/jenkins-lts-upgrade/SKILL.md) 阶段推进。
+之后按各技能的 [SKILL.md](skills/jenkins-lts-upgrade/SKILL.md)（或 [GitLab SKILL.md](skills/gitlab-ce-upgrade/SKILL.md)）阶段推进。
 
 ## 🗂 仓库结构
 
 ```
 skills/jenkins-lts-upgrade/   Jenkins LTS 升级技能（SKILL + references + scripts + assets）
 skills/nginx-vuln-upgrade/    nginx 漏洞批量升级技能（SKILL + references + scripts）
-case-studies/                 4 篇真实生产升级的脱敏报告
+skills/gitlab-ce-upgrade/     GitLab CE 跨大版本升级技能（SKILL + references + scripts + assets）
+case-studies/                 9 篇真实生产环境脱敏实战报告
 tools/check_repo.py           仓库自检：结构、版本一致性、敏感信息
-tests/                        单元测试（含 Jenkins 任务配置扫描器）
+tests/                        单元测试（含 Jenkins 任务扫描器、GitLab 停靠路径规划）
 .github/workflows/            CI（lint + shellcheck + 单测 + gitleaks）与自动 Release
 ```
 
@@ -105,8 +120,13 @@ tests/                        单元测试（含 Jenkins 任务配置扫描器�
 
 | 日期 | 场景 | 结果 |
 |---|---|---|
+| 2026-12-08 | [阿里云 GitLab CE 17.6.2 → 19.6.2-ce.0（PG 14→18）与全站 19 站点 TLS 加固](case-studies/2026-12-08-gitlab-ce-17.6-to-19.6.md) | 成功，262 仓库 zero-loss，全站 TLS 1.2/1.3 |
+| 2026-11-26 | [H5 发布产物上传时 OBS 拒绝访问密钥与共享凭据修复](case-studies/2026-11-26-jenkins-obs-invalid-access-key.md) | 成功，150/160 实跑 |
+| 2026-11-21 | [Jenkins 宿主机根分区被残留进程占满（`lsof +L1` 排查）](case-studies/2026-11-21-jenkins-root-disk-open-deleted.md) | 成功，根分区 100%→38% |
+| 2026-11-20 | [生产 PHP 发布备份节点 SSH known_hosts 校验补齐](case-studies/2026-11-20-jenkins-php-ssh-known-hosts.md) | 部分通过，SSH 核对通过 |
+| 2026-11-20 | [生产发布日志 SSH 登录横幅只读排查](case-studies/2026-11-20-jenkins-ssh-banner.md) | 成功 |
 | 2026-11-19 | [开发环境 Jenkins 2.346.1 → 2.580.2 LTS（容器化）](case-studies/2026-11-19-jenkins-dev-2.346-to-2.580.md) | 成功，停服 2 分 40 秒 |
-| 2026-11-19 | [生产环境 Jenkins 2.275 → 2.580.2 LTS（独立账号 + rootless 发布 Agent）](case-studies/2026-11-19-jenkins-prod-2.275-to-2.580.md) | 成功，36 个交付任务 33 个真实构建通过 |
+| 2026-11-19 | [生产环境 Jenkins 2.275 → 2.580.2 LTS（独立账号 + rootless 发布 Agent）](case-studies/2026-11-19-jenkins-prod-2.275-to-2.580.md) | 部分成功，36 个交付任务 33 个真实构建通过 |
 | 2026-11-19 | [多主机 nginx CVE 批量升级（10 CVE → 1.30.7/1.31.9）](case-studies/2026-11-19-nginx-cve-fleet-upgrade.md) | 成功，全部门禁 0 差异 |
 | 2026-11-19 | [私仓 Harbor 1.8.0 → 2.15.5 与前端镜像链路](case-studies/2026-11-19-harbor-upgrade-and-frontend-image-chain.md) | 成功，HTTP/HTTPS 拉取四组合实测通过 |
 
