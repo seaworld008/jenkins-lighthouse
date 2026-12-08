@@ -4,8 +4,8 @@
 
 # Jenkins Lighthouse 🗼
 
-**A lighthouse for legacy Jenkins and nginx in the AI era.**
-Upgrade old Jenkins **safely to 2.580.x LTS** (builds keep working, rollbackable, per-job acceptance); patch nginx high-severity CVEs **fleet-wide** (containers, rpm, source builds, OpenResty, private-registry frontends — every step gated).
+**A lighthouse for legacy Jenkins, nginx, and GitLab CE in the AI era.**
+Upgrade old Jenkins **safely to 2.580.x LTS** (builds keep working, rollbackable, per-job acceptance); patch nginx high-severity CVEs **fleet-wide**; and upgrade Dockerized GitLab CE **across required stops to 19.6.x** (PG 14 → 16 → 17 → 18, zero data loss, Compose centralization, and edge TLS hardening).
 
 [![CI](https://github.com/seaworld008/jenkins-lighthouse/actions/workflows/ci.yml/badge.svg)](https://github.com/seaworld008/jenkins-lighthouse/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/seaworld008/jenkins-lighthouse?color=0F4266)](https://github.com/seaworld008/jenkins-lighthouse/releases)
@@ -20,12 +20,13 @@ Upgrade old Jenkins **safely to 2.580.x LTS** (builds keep working, rollbackable
 
 ## What is it
 
-Two agent skills distilled from real production upgrades in November 2026 (one dev Jenkins 2.346.1, one prod Jenkins 2.275, both → 2.580.2 LTS; a multi-host nginx CVE fleet upgrade across Alibaba Cloud and Huawei Cloud):
+Three agent skills distilled from real production upgrades (November–December 2026 across Alibaba Cloud and Huawei Cloud):
 
 - **jenkins-lts-upgrade** — survey legacy Jenkins (war/Tomcat/rpm/docker on Java 8/11), rehearse on a data copy, cut over to a Docker Compose controller (Java 21/25) with host agents, keep business builds on a supported JDK 8, verify every job with real builds, roll back if needed.
 - **nginx-vuln-upgrade** — baseline-gated fleet upgrades for nginx CVEs: probe matrix from `nginx -T`, trial container comparison, image/rpm/source/OpenResty/Harbor-frontend swaps with auto-rollback, TLS 1.2/1.3 enforcement with correct handshake verification, and the full frontend image chain (rebase → registry → kubectl rollout → Jenkins FROM rewrite).
+- **gitlab-ce-upgrade** — required-stop upgrade path planning (`14.x–18.x → 19.6.2-ce.0`), proxy-assisted `skopeo` prefetch into private registries, three-layer backup, stuck BBM & SQL invariant repairs, Boot-Complete waiting guards against PG auto-upgrade races, detached partition & `web_hook_logs_daily` sharding fixes, PostgreSQL `14 → 16 → 17 → 18` with `ANALYZE VERBOSE`, centralized `docker-compose.yml` without `privileged: true`, and full host Nginx TLS 1.2/1.3 hardening.
 
-Every pitfall listed in [README.md](README.md) (Chinese) was hit for real; each has a countermeasure in the skills.
+Every pitfall listed in the skills and [case-studies/](case-studies/) was hit on real production hosts; each has a concrete countermeasure.
 
 ## Quick start
 
@@ -33,14 +34,21 @@ Every pitfall listed in [README.md](README.md) (Chinese) was hit for real; each 
 /plugin install jenkins-lighthouse --marketplace seaworld008/jenkins-lighthouse
 ```
 
-Or clone the repo and copy `skills/*` into `~/.claude/skills/`, or use the scripts directly without any AI.
+Or clone the repo and copy `skills/*` into `~/.claude/skills/`, or run the standalone scripts directly:
+
+```bash
+bash skills/jenkins-lts-upgrade/scripts/survey-jenkins.sh
+bash skills/gitlab-ce-upgrade/scripts/survey-gitlab.sh
+python skills/gitlab-ce-upgrade/scripts/plan_upgrade_path.py --from 17.6.2-ce.0 --to 19.6.2-ce.0
+```
 
 ## Structure
 
 ```
 skills/jenkins-lts-upgrade/   Jenkins LTS upgrade skill
 skills/nginx-vuln-upgrade/    nginx CVE fleet upgrade skill
-case-studies/                 4 sanitized real-world reports
+skills/gitlab-ce-upgrade/     GitLab CE multi-major upgrade & hardening skill
+case-studies/                 9 sanitized real-world reports
 tools/check_repo.py           repo self-check (structure, versions, sensitive data)
 tests/                        unit tests
 ```

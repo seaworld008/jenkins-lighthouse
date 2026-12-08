@@ -1,0 +1,38 @@
+#!/bin/bash
+# rollback.sh.tmpl - 从跨盘冷备目录回退 Docker 化 GitLab CE 至升级前版本
+# 用法: bash rollback.sh <COLD_BACKUP_DIR> <GITLAB_ROOT_DIR>
+set -euo pipefail
+
+COLD_BACKUP_DIR="${1:?Usage: $0 <COLD_BACKUP_DIR> <GITLAB_ROOT_DIR>}"
+GITLAB_ROOT_DIR="${2:-/data/docker/gitlab}"
+
+for req in "$COLD_BACKUP_DIR/config" "$COLD_BACKUP_DIR/data" "$COLD_BACKUP_DIR/docker-compose.yml"; do
+  if [ ! -e "$req" ]; then
+    echo "ERROR: Missing backup artifact: $req" >&2
+    exit 1
+  fi
+done
+
+OLD_IMAGE=$(grep -E '^\s*image:' "$COLD_BACKUP_DIR/docker-compose.yml" | head -n 1 | awk '{print $2}' | tr -d "'\"")
+if [ -n "$OLD_IMAGE" ] && ! docker image inspect "$OLD_IMAGE" >/dev/null 2>&1; then
+  echo "Pulling old image $OLD_IMAGE ..."
+  docker pull "$OLD_IMAGE"
+fi
+
+TS=$(date +%Y%m%d-%H%M%S)
+cd "$GITLAB_ROOT_DIR"
+docker compose stop || true
+
+[ -d "$GITLAB_ROOT_DIR/config" ] && mv "$GITLAB_ROOT_DIR/config" "$GITLAB_ROOT_DIR/config.failed-$TS"
+[ -d "$GITLAB_ROOT_DIR/data" ] && mv "$GITLAB_ROOT_DIR/data" "$GITLAB_ROOT_DIR/data.failed-$TS"
+
+mkdir -p "$GITLAB_ROOT_DIR/config" "$GITLAB_ROOT_DIR/data"
+rsync -a "$COLD_BACKUP_DIR/config/" "$GITLAB_ROOT_DIR/config/"
+rsync -a "$COLD_BACKUP_DIR/data/" "$GITLAB_ROOT_DIR/data/"
+if [ -d "$GITLAB_ROOT_DIR/data.failed-$TS/backups" ] && [ ! -d "$GITLAB_ROOT_DIR/data/backups" ]; then
+  mv "$GITLAB_ROOT_DIR/data.failed-$TS/backups" "$GITLAB_ROOT_DIR/data/backups"
+fi
+cp -a "$COLD_BACKUP_DIR/docker-compose.yml" "$GITLAB_ROOT_DIR/docker-compose.yml"
+
+docker compose up -d --force-recreate
+echo "Rollback container started. Wait for healthy status and verify PostgreSQL / repositories."

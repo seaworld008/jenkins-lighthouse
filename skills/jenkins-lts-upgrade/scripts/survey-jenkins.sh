@@ -120,6 +120,19 @@ sec DISK
 df -hT "$JH" / /data 2>/dev/null
 FREE_MB=$(df -Pm "$JH" 2>/dev/null | awk 'NR==2{print $4}')
 [ -n "$FREE_MB" ] && [ "$FREE_MB" -lt 10240 ] && flag HIGH "JENKINS_HOME 所在文件系统仅剩 ${FREE_MB}MB：迁移副本、备份、构建缓存需要数倍空间，先清理"
+ROOT_FREE_MB=$(df -Pm / 2>/dev/null | awk 'NR==2{print $4}')
+[ "$ROOT_FREE_MB" = 0 ] && flag HIGH "根分区没有可用空间：单独核对 /tmp、日志与仍被进程持有的已删除文件"
+if [ "$(id -u)" = 0 ] && has lsof && has timeout; then
+  OPEN_DELETED=$(timeout 8 lsof -nPs -a +L1 -Fps / 2>/dev/null)
+  LSOF_STATUS=$?
+  if [ "$LSOF_STATUS" -le 1 ]; then
+    LARGE_DELETED_PIDS=$(printf '%s\n' "$OPEN_DELETED" | awk '
+      /^p[0-9]+$/ { pid = substr($0, 2) }
+      /^s[0-9]+$/ && substr($0, 2) + 0 >= 536870912 && pid && !seen[pid]++ { print pid }
+    ' | paste -sd ' ' -)
+    [ -z "$LARGE_DELETED_PIDS" ] || flag HIGH "根分区上有已删除但仍打开的大文件（逻辑大小至少 512 MiB），持有进程 PID：$LARGE_DELETED_PIDS。核对进程身份和实际分配空间"
+  fi
+fi
 lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT 2>/dev/null
 
 sec CREDENTIALS_ON_DISK
