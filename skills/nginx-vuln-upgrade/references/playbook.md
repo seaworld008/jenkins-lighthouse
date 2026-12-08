@@ -13,7 +13,12 @@
 | OpenResty | `openresty -V`、`resty` 目录、`lua_package_*` | 无 Lua 业务→转 nginx；有 Lua→跟 OpenResty 版本 |
 | Harbor proxy | harbor compose 的 `proxy`/`nginx` 服务 | 见 pitfalls #2，单独处理 |
 
-- `nginx -T`（或 `docker exec <c> nginx -T`）全量 dump 配置，解析出 **(协议, 端口, server_name) 清单**，记录每个 server 的 `ssl_protocols`、证书路径、是否有 Lua 指令。
+- `nginx -T`（或 `docker exec <c> nginx -T`）全量 dump 配置，解析出 **(协议, 端口, server_name) 清单**，记录每个 server 的 `ssl_protocols`、`ssl_ciphers`、证书路径、是否有 Lua 指令。
+- 提取每个容器 `/proc/1/cmdline` 中 master 进程完整参数（尤其 OpenResty 转纯 nginx 沿用的 `-p <prefix> -c <conf>`），后续 `-t` 与 `-s reload` 严格复用，见 `pitfalls.md` #12。
+- **CVE 暴露面与 TLS 全量预检**：运行 `python scripts/tls_harden.py audit <main_conf> <vdir>` 排查：
+  - 特定指令暴露（如新 CVE `CVE-2026-132779` 仅影响开启 `ssl_early_data on` 的实例，全网 0 命中时无需盲目窗口停服）；
+  - 遗留 `TLSv1/1.1`、仅 `TLSv1.2`（阻塞 1.3）、缺失 `ssl_ciphers` 或弱 CBC 套件、`ssl_session_cache` 已有 zone 大小（防全局冲突）；
+  - 刻意兼容例外（`ssl_conf_command` / `@SECLEVEL` / 回调站点的历史 access log `User-Agent`，如 `Java/1.8.0_172`），先向用户确认豁免清单。
 - 记录容器挂载、网络、restart 策略、systemd unit（enabled/active）、开机自启链路。
 - 区分监听 80 直通/308 跳转语义，切换后要按语义验证而不是死板的"字节一致"。
 
@@ -55,12 +60,13 @@
 6. 切换后立即按基线复查（脚本模板 `../scripts/trial_swap.sh` 内置"不一致自动还原 + up 回旧镜像"）。
 7. 开机自启核对：restart 策略、docker enabled、systemd unit enabled/active、unit 描述里的版本号同步更新。
 
-## 阶段 6：TLS 收紧
+## 阶段 6：TLS 与安全套件收紧
 
 - 单独一轮变更，与版本切换分开（见原则 3）。
-- `ssl_protocols TLSv1 TLSv1.1 TLSv1.2` → `TLSv1.2 TLSv1.3`；`nginx -t` 后 reload。
-- 兼容旧客户端的残留配置（如 `openssl-legacy.cnf` 挂载）一并移除。
-- 用**新客户端**验证（见阶段 7 与 `pitfalls.md` #3/#9）。
+- 用 `python scripts/tls_harden.py harden --dry-run` 预演 diff，确认不修改 `--skip` 列表里的兼容例外，并避让已有 `ssl_session_cache shared:...`（防冲突）；通过 `--backup-dir` 落盘一次性原始备份。
+- 正式收紧非豁免站点（含单文件内多端口多个 `server {}` SSL 块）为：`ssl_protocols TLSv1.2 TLSv1.3;`、AEAD `ssl_ciphers`、`ssl_prefer_server_ciphers off;`，按需补齐 `server_tokens off;`；执行 `nginx -t`（带正确 `-p/-c`）后平滑 `reload`，比对变更后基线 0 差异并校验 `--skip` 文件 SHA-256 不变。
+- 兼容旧客户端的已淘汰配置（如 `openssl-legacy.cnf` 挂载）确认无用后一并移除。
+- 用**新客户端**五项握手验证（含 `OPENSSL_CONF=/dev/null` 与 `WEAK_CBC`，见阶段 7 与 `pitfalls.md` #3/#9/#11）。
 
 ## 阶段 7：验证
 
@@ -74,4 +80,6 @@
 ## 阶段 9：收尾
 
 - 批量输出归档（`fleet_exec.py` 的 `outdir/<host>.<tag>.txt`）。
-- 写案例报告回填 `pitfalls.md`；列出内嵌 nginx 的业务镜像、第三方产品内置 nginx、待升级项（如 OpenResty 出修复版后的二次升级）。
+- 若存在保留 RSA-CBC 或旧协议的回调入口，核对对应网关访问日志与业务 Pod（如支付网关）近期零异常。
+- **确认后清理历史残留**：完成整套加固验收且征得确认后，清理已停止的 `*-old-*` / 陈年退出 `openresty` 容器及独占旧镜像、归档并删除确认无进程及容器挂载引用的 `/usr/local/nginx`、清理未被引用的 `conf/example/*.conf` 遗留样例；清理后立即在对应主机重跑 `nginx -t` 与进程/服务健康核对。
+- 写案例报告回填 `pitfalls.md`；列出内嵌 nginx 的业务镜像、第三方产品内置 nginx、待升级项（如 OpenResty 出修复版后的二次升级）与失联待核实主机。

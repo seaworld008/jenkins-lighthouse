@@ -4,6 +4,7 @@
 
 | 日期 | 云 | 主题 | 路径 | 结果 |
 |---|---|---|---|---|
+| 2026-12-08 | huawei + aliyun | 双云 42 主机 NGINX 全量巡检、11 节点门禁 TLS 加固与残留清理 | [2026-12-08-nginx-fleet-audit-tls-hardening.md](2026-12-08-nginx-fleet-audit-tls-hardening.md) | success |
 | 2026-12-08 | aliyun | GitLab CE 17.6.2 → 19.6.2-ce.0 升级（PG 14→18）与外层 19 站点 TLS 加固 | [2026-12-08-gitlab-ce-17.6-to-19.6.md](2026-12-08-gitlab-ce-17.6-to-19.6.md) | success |
 | 2026-11-26 | huawei | H5 发布产物上传时 OBS 拒绝访问密钥 | [2026-11-26-jenkins-obs-invalid-access-key.md](2026-11-26-jenkins-obs-invalid-access-key.md) | success |
 | 2026-11-21 | huawei | Jenkins 宿主机根分区被残留测试进程占满 | [2026-11-21-jenkins-root-disk-open-deleted.md](2026-11-21-jenkins-root-disk-open-deleted.md) | success |

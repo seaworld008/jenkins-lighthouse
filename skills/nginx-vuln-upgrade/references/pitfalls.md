@@ -70,3 +70,39 @@
 - 现象：十几台主机的批量升级，若一台切换失败后续主机继续执行，回滚面扩大。
 - 处理：批量执行器逐台把输出落盘归档（`outdir/<host>.<tag>.txt`，首行带 rc），**任一台非零 rc 自动停止**后续；执行顺序先灰度单台（选风险最低的实例）确认无坑，再批量。
 - 预防：批量脚本默认 `fail-fast`；需要"尽力跑完"的场景必须显式开关。每台留档，事后可审计每一步证据。
+
+### P11. OpenSSL 3.x 客户端默认策略掩盖服务端 TLS 1.0/1.1 真实放行状态
+
+- 现象：在 AlmaLinux 9/10 或 Ubuntu 24（OpenSSL 3.0/3.5）上直接跑 `openssl s_client -tls1 -connect ...`，客户端直接输出 `no protocols available`，或于密钥交换验签阶段报 `tls_process_key_exchange:invalid digest`，极易误判为"服务端已拒绝 TLS 1.0/1.1"。
+- 原因：EL9/10 与 Ubuntu 24 的系统 `openssl.cnf` 默认以 SECLEVEL=2 与最小协议 `TLSv1.2` 拦截旧握手，客户端根本没发出 `TLS 1.0` ClientHello；而部分服务端刻意加了 `ssl_conf_command MinProtocol TLSv1;` 与 `@SECLEVEL=0` 后，会回包触发 ServerKeyExchange 的 SHA1/MD5 验签失败（`invalid digest`），这反而是**服务端已经放行 TLS 1.0/1.1** 的铁证。
+- 处理：测 TLS 1.0/1.1 与弱 CBC 时必须传环境变量 `OPENSSL_CONF=/dev/null` 并带 `-cipher DEFAULT:@SECLEVEL=0`；将 `invalid digest` 单独判定为 `accepted(legacy-sig)`，`no protocols available`（无 SSL alert）标为 `client-blocked`（已固化进 `scripts/tls_scan.py`）。
+- 预防：验证跨代 TLS 协议前先核对验证机自身的 `openssl.cnf` 限制，勿把"客户端策略拦截"当成"服务端安全收敛"。
+
+### P12. OpenResty 转纯 nginx 容器直接执行 `nginx -t` / `-s reload` 报日志路径不存在
+
+- 现象：沿用 OpenResty 挂载的 `nginx:1.30.7-trixie` 容器，进容器执行 `nginx -t` 或 `nginx -s reload` 报错：`open() "/etc/nginx/logs/error.log" failed (2: No such file or directory)`。
+- 原因：这类容器启动时继承了原 OpenResty 的前缀（如 `nginx -p /usr/servers/nginx/ -c /etc/nginx/nginx.conf` 或 `-p /usr/local/openresty/nginx/`），主配置里的相对路径 `logs/error.log` 依赖 `-p` 前缀解析；直接运行不带 `-p` 的 `nginx -t` 会退回编译默认前缀 `/etc/nginx/`。
+- 处理：从宿主机或容器 `/proc/1/cmdline` 提取 master 进程完整启动参数，所有 `-t` 与 `-s reload` 严格带上对应的 `-p <prefix> -c <conf>`；同时在 EL7 + Docker 19.03 主机上若 `-s reload` 受 seccomp 影响，改用 `docker kill -s HUP <container>` 并核对 worker PID 变更。
+- 预防：勘察阶段把每个容器的 `/proc/1/cmdline` 记入清单，不臆测默认 `-p/-c`。
+
+### P13. 全局追加 `ssl_session_cache shared:SSL:10m` 与 vhost 已有大小冲突导致 `-t` 失败
+
+- 现象：为提高 HTTPS 会话复用率在主配置 `http {}` 补 `ssl_session_cache shared:SSL:10m;`，`nginx -t` 报错：`the size 10485760 of shared memory zone "SSL" conflicts with already declared size 52428800`。
+- 原因：部分已有 vhost（或单独引用的站点文件）早已写了 `ssl_session_cache shared:SSL:20m` / `50m` / `100m`，Nginx 同名共享内存区不允许大小不一致。
+- 处理：仅当整台实例的主配置与全部 vhost 均未定义 `ssl_session_cache` 时才在 `http {}` 追加 `shared:SSL:10m;`（`scripts/tls_harden.py` 会自动扫描全部已存在 zone 并在冲突时跳过全局写入）。
+- 预防：改全局 `http {}` 任何命名共享内存指令前，先跨 `nginx.conf` + 全部 `conf.d`/`vhost/*.conf` 查重。
+
+### P14. 批量收紧 TLS 误伤刻意兼容旧客户端或外部非税/政务回调端点
+
+- 现象：按常规把全站收紧为 AEAD 套件或关闭 `TLSv1`，会导致仍依赖 `Java/1.8.0_172` 等老客户端的外部税务/支付回调、或刻意开启 `@SECLEVEL=0` / `MinProtocol TLSv1` 的兼容性测试入口握手失败。
+- 原因：少数老旧外部接口固定采用早期 JDK 默认加密套件（RSA-CBC）甚至老协议；单纯从配置文件可见的仅是 `ssl_conf_command` 或比常规更宽的 CBC 列表，若不结合日志与业务确认即一刀切会打断回调。
+- 处理：先用 `tls_harden.py audit` 识别 `ssl_conf_command`/`@SECLEVEL` 与超集套件，结合历史 access log 的 `User-Agent`（例如曾收到 `Java/1.8.0_172` 的 HTTP 200 回调通知）与业务支付 Pod 日志确认；经用户确认保留的站点通过 `--skip` 排除并做 SHA-256 变更前后零改动校验，重载后核对业务系统最近错误日志。
+- 预防：配置改造先跑 `--dry-run`，跳过清单显式落盘，变更后核对真实业务日志零异常。
+
+### P15. 仅依赖 OS 默认阻止 TLS 1.0/1.1 或只改协议不改 `ssl_ciphers` 留下的盲区
+
+- 现象：升级到 `nginx:1.30.7-trixie`（Debian 13 / OpenSSL 3.5）后，即便旧配置仍写 `ssl_protocols TLSv1 TLSv1.1 TLSv1.2;`，用默认工具测 TLS 1.0/1.1 也会失败；同时另有一批站点只加了 `TLSv1.2 TLSv1.3` 但漏写 `ssl_ciphers`（或沿用 `HIGH:!aNULL:!MD5`），以为已经安全。
+- 原因：其一，写死 `ssl_protocols TLSv1 TLSv1.1 TLSv1.2;` 虽然被容器底层 OpenSSL 策略挡掉了 1.0/1.1，却把 **TLS 1.3 同步关死**；其二，只要配置写着弱套件如 `ECDHE:ECDH:AES:HIGH`、或省略 `ssl_ciphers` 使用内置默认，TLS 1.2 下依然能协商弱静态 RSA/CBC 套件（如 `ECDHE-RSA-AES256-SHA`、`AES256-SHA`），在 CentOS 7 自编译 OpenSSL 3.5.9 主机上尤为明显。
+- 处理：`tls_harden.py` 同时核查与收敛 `ssl_protocols TLSv1.2 TLSv1.3;`、AEAD 套件、`ssl_prefer_server_ciphers off;`（必要时配 `server_tokens off;`），并用 `tls_scan.py` 的第 5 项 `WEAK_CBC` 实测证明已全部拒绝。
+- 预防：把版本漏洞修复（CVE 暴露面核查）、协议基线（禁 1.0/1.1 且开 1.3）、套件基线（禁 CBC/RSA 静态密钥交换）作为三项独立可验门禁。
+
