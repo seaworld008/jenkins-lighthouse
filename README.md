@@ -46,6 +46,8 @@ nginx 漏洞公告一出，十几台主机、五种部署形态（compose 容器
 | GitLab Docker `healthy` 已亮但内置 PG 仍在升级，抢跑校验报错 | Boot-Complete 双稳态门禁：无 `pg-upgrade`/`cinc-client`/`reconfigure` 进程且 `down:` 为 0 |
 | GitLab 跨年历史 `sent_notifications` / 分片键毫秒截断导致 `19.6` 校验崩溃 | 重挂 `detached_partitions`、按 `web_hooks` 补齐缺失分片键再 `--force-recreate` |
 | 同机外层 Nginx 全站仍有多个配置保留 `TLSv1/1.1`，WebSocket `map` 命名冲突 | 独立 `$gitlab_connection_upgrade` 映射 + 全站基线核对收敛 `TLSv1.2 TLSv1.3` |
+| OpenSSL 3.x 客户端默认策略拦截导致 TLS 1.0/1.1 测试误报，或忽略弱 CBC 套件 | `tls_scan.py` 注入 `OPENSSL_CONF=/dev/null` + `@SECLEVEL=0`，识别 `invalid digest` 并扫 `WEAK_CBC` |
+| 改全局 `ssl_session_cache 10m` 与 vhost `50m` 冲突，或误伤 `Java/1.8.0_172` 外部回调 | `tls_harden.py` 跨文件查重自动避让 + `--skip` 保护并校验 SHA-256，结合访问/业务日志复核 |
 
 ## ✨ 能做什么
 
@@ -62,7 +64,7 @@ nginx 漏洞公告一出，十几台主机、五种部署形态（compose 容器
 - 📸 **基线门禁**：`nginx -T` 解析出 (协议, 端口, server_name) 逐个探测，两轮一致才作基线；变更后任一基线变化自动回滚
 - 🧪 **试运行容器对比**：同挂载起临时容器，与现网逐项对比（状态码、头、正文 md5）一致后才切
 - 🧱 **五种形态全覆盖**：compose 容器换镜像、rpm 平滑升级、源码编译 USR2/WINCH 平滑替换、OpenResty 网关过渡（含 Lua 业务不能换纯 nginx 的判断）、私仓（Harbor）入口替换
-- 🔐 **TLS 1.2/1.3 收紧**：与版本切换分开做、各自有门禁，验证矩阵含逐版本握手
+- 🔐 **TLS 1.2/1.3 与 AEAD 套件收敛**：`tls_harden.py` 无冲突审计加固（兼容 `--skip` 保护 `@SECLEVEL=0`/`Java/1.8.0_172` 回调例外），`tls_scan.py` 五项握手验证（含 `OPENSSL_CONF=/dev/null` 与 `WEAK_CBC`）与 CVE 暴露面（如 `ssl_early_data`）核查
 - 🚀 **镜像链路一条龙**：前端镜像换底重建 → 逐路径对比 → 推私仓/云仓 → kubectl 逐个滚动（rollout + ingress 前后对比）→ Jenkins 任务 FROM 批量替换（备份 + sed + 重启加载）
 - 🤖 **为 AI agent 设计**：Claude Code 技能 + 插件。Agent 按流程推进，遇到需要人拍板的事会停下来问你
 
@@ -96,7 +98,8 @@ cp -r jenkins-lighthouse/skills/* ~/.claude/skills/
 ```bash
 # 批量在目标机执行门禁切换模板（inventory.json 用文档 IP 段示例，自备真实清单，勿提交）
 python skills/nginx-vuln-upgrade/scripts/fleet_exec.py skills/nginx-vuln-upgrade/scripts/trial_swap.sh trial web-01
-python skills/nginx-vuln-upgrade/scripts/tls_scan.py 192.0.2.10 443   # TLS 逐版本握手扫描
+python skills/nginx-vuln-upgrade/scripts/tls_harden.py audit /etc/nginx/nginx.conf /etc/nginx/conf.d   # 全站 TLS/CVE 暴露面审计
+python skills/nginx-vuln-upgrade/scripts/tls_scan.py 192.0.2.10 443                             # TLS 1.0–1.3 + WEAK_CBC 五项握手扫描
 bash skills/jenkins-lts-upgrade/scripts/survey-jenkins.sh    # Jenkins 只读勘察
 bash skills/gitlab-ce-upgrade/scripts/survey-gitlab.sh       # GitLab 只读勘察
 python skills/gitlab-ce-upgrade/scripts/plan_upgrade_path.py --from 17.6.2-ce.0 --to 19.6.2-ce.0
@@ -110,7 +113,7 @@ python skills/gitlab-ce-upgrade/scripts/plan_upgrade_path.py --from 17.6.2-ce.0 
 skills/jenkins-lts-upgrade/   Jenkins LTS 升级技能（SKILL + references + scripts + assets）
 skills/nginx-vuln-upgrade/    nginx 漏洞批量升级技能（SKILL + references + scripts）
 skills/gitlab-ce-upgrade/     GitLab CE 跨大版本升级技能（SKILL + references + scripts + assets）
-case-studies/                 9 篇真实生产环境脱敏实战报告
+case-studies/                 10 篇真实生产环境脱敏实战报告
 tools/check_repo.py           仓库自检：结构、版本一致性、敏感信息
 tests/                        单元测试（含 Jenkins 任务扫描器、GitLab 停靠路径规划）
 .github/workflows/            CI（lint + shellcheck + 单测 + gitleaks）与自动 Release
@@ -120,6 +123,7 @@ tests/                        单元测试（含 Jenkins 任务扫描器、GitLa
 
 | 日期 | 场景 | 结果 |
 |---|---|---|
+| 2026-12-08 | [双云 42 主机 NGINX 全量巡检、11 节点门禁 TLS 加固与残留清理](case-studies/2026-12-08-nginx-fleet-audit-tls-hardening.md) | 成功，340 门禁基线 0 差异，82 HTTPS 目标五项握手全过 |
 | 2026-12-08 | [阿里云 GitLab CE 17.6.2 → 19.6.2-ce.0（PG 14→18）与全站 19 站点 TLS 加固](case-studies/2026-12-08-gitlab-ce-17.6-to-19.6.md) | 成功，262 仓库 zero-loss，全站 TLS 1.2/1.3 |
 | 2026-11-26 | [H5 发布产物上传时 OBS 拒绝访问密钥与共享凭据修复](case-studies/2026-11-26-jenkins-obs-invalid-access-key.md) | 成功，150/160 实跑 |
 | 2026-11-21 | [Jenkins 宿主机根分区被残留进程占满（`lsof +L1` 排查）](case-studies/2026-11-21-jenkins-root-disk-open-deleted.md) | 成功，根分区 100%→38% |

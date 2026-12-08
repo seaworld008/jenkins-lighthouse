@@ -1,7 +1,7 @@
 {
   "name": "jenkins-lighthouse",
-  "version": "0.2.0",
-  "description": "Safely upgrade legacy Jenkins (2.2xx-2.4xx on Java 8/11) to LTS (2.580.x), batch-upgrade nginx fleets for high-severity CVEs (1.30.7 / 1.31.9), and upgrade Dockerized GitLab CE across required stops to 19.6.x (PostgreSQL 14->16->17->18, Compose centralization, and external Nginx TLS 1.2/1.3 hardening) — gated, verifiable, rollbackable.",
+  "version": "0.3.0",
+  "description": "Safely upgrade legacy Jenkins (2.2xx-2.4xx on Java 8/11) to LTS (2.580.x), batch-upgrade & TLS-harden nginx/OpenResty fleets (1.30.7 / 1.31.9 + TLS 1.2/1.3 AEAD & 5-check OpenSSL 3.x verification), and upgrade Dockerized GitLab CE across required stops to 19.6.x — gated, verifiable, rollbackable.",
   "author": {
     "name": "seaworld008",
     "url": "https://github.com/seaworld008"

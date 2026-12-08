@@ -10,17 +10,18 @@
 | 通过标准 | 变更后对基线探测 **差异 = 0**；有预期改动（如 80 端口 308→401 直通）单独列出并说明 |
 | 已存在的 500/502/403 | 属后端/业务状态，升级前后一致即通过 |
 
-## 2. TLS 逐版本握手
+## 2. TLS 逐版本与弱套件五项握手
 
-| 检查项 | 期望 |
-|---|---|
-| TLS 1.0 | 拒绝（握手失败，cipher 行 `New, (NONE)`） |
-| TLS 1.1 | 拒绝 |
-| TLS 1.2 | 成功 |
-| TLS 1.3 | 成功（需要新客户端，见 pitfalls P3/P9） |
+| 检查项 | 命令/参数要点 | 期望 |
+|---|---|---|
+| TLS 1.0 | `OPENSSL_CONF=/dev/null` + `-tls1 -cipher DEFAULT:@SECLEVEL=0` | `rejected`（`New, (NONE)` 或 `alert protocol version`；若出现 `invalid digest` 属服务端放行） |
+| TLS 1.1 | `OPENSSL_CONF=/dev/null` + `-tls1_1 -cipher DEFAULT:@SECLEVEL=0` | `rejected` |
+| TLS 1.2 | `-tls1_2` | `ok`（协商到 ECDHE AEAD 套件） |
+| TLS 1.3 | `-tls1_3` | `ok`（需要 >= OpenSSL 1.1.1 客户端，见 pitfalls P3/P9） |
+| 弱 CBC 套件 | `OPENSSL_CONF=/dev/null` + `-tls1_2 -cipher AES256-SHA:...:ECDHE-RSA-AES256-SHA:@SECLEVEL=0` | `rejected`（刻意兼容外部回调的站点除外） |
 
-- 工具：`scripts/tls_scan.py`（openssl s_client 子进程，`(NONE)` 判定拒绝），输出逐 host:port 表格。
-- 证据口径：以握手结果为准，**不**以旧客户端打印的请求版本为准。
+- 工具：`scripts/tls_scan.py`（自动处理 `OPENSSL_CONF=/dev/null`、`@SECLEVEL=0`、`invalid digest` 与 `client-blocked` 区分），支持 `--json` 输出。
+- 证据口径：以握手结果为准，**不**以旧客户端打印的请求版本或 OpenSSL 3.x 默认策略本地拦截报错为准。同时抽检响应头 `Server` 是否隐藏 nginx/openresty 版本号（`server_tokens off;`）。
 
 ## 3. 按场景的专项验证
 
